@@ -11,6 +11,11 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      YAWMY_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      YAWMY_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      YAWMY_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      YAWMY_VERSION: ${{ github.event.inputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,11 +29,42 @@ jobs:
       - run: npx cap add android
       - run: node patch-manifest.js
       - run: npx cap sync android
-      - run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/yawmi-release.keystore"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+          chmod 600 "$KS"
+          echo "YAWMY_KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+          echo "keystore bytes: $(wc -c < "$KS")"
+      - name: Configure release signing
+        run: node sign-release.js
+      - name: Build signed release APK
+        run: chmod +x android/gradlew && cd android && ./gradlew assembleRelease
+      - name: Verify APK signature against the pinned key
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.EXPECTED_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "::error::release APK was not produced"; exit 1; }
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ 2>/dev/null | sort -V | tail -1)"
+          test -n "$BT" || { echo "::error::no Android build-tools found"; exit 1; }
+          "${BT}apksigner" verify --print-certs "$APK" | tee /tmp/certs.txt
+          GOT="$("${BT}apksigner" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')"
+          WANT="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':' | tr 'A-F' 'a-f')"
+          echo "apk cert sha256:    $GOT"
+          echo "pinned cert sha256: $WANT"
+          test -n "$GOT" || { echo "::error::could not read the APK certificate"; exit 1; }
+          [ "$GOT" = "$WANT" ] || { echo "::error::APK is NOT signed with the pinned yawmi key"; exit 1; }
+          if grep -qi 'CN=Android Debug' /tmp/certs.txt; then echo "::error::APK is signed with a debug key"; exit 1; fi
+          echo "OK: signed with the pinned yawmi release key."
       - uses: actions/upload-artifact@v4
         with:
           name: yawmi-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
       - name: Publish release
         if: github.event.inputs.release_tag != ''
         env:
@@ -37,5 +73,14 @@ jobs:
         run: |
           set -euo pipefail
           V="${TAG#v}"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "yawmi-${V}.apk"
-          gh release create "$TAG" "yawmi-${V}.apk" --title "يومي ٢٤ ساعة — نسخة ${V}" --notes "نسخة ${V} من تطبيق يومي ٢٤ ساعة."
+          cp android/app/build/outputs/apk/release/app-release.apk "yawmi-${V}.apk"
+          SHA=$(sha256sum "yawmi-${V}.apk" | cut -d' ' -f1)
+          MD5=$(md5sum "yawmi-${V}.apk" | cut -d' ' -f1)
+          cat > /tmp/notes.md <<NOTES
+          نسخة ${V} من تطبيق يومي ٢٤ ساعة.
+
+          - موقّعة بمفتاح إصدار ثابت، فالنسخ الجاية تتثبت فوقها من غير مسح التطبيق.
+          - SHA-256: ${SHA}
+          - MD5: ${MD5}
+          NOTES
+          gh release create "$TAG" "yawmi-${V}.apk" --title "يومي ٢٤ ساعة — نسخة ${V}" --notes-file /tmp/notes.md
