@@ -1,10 +1,9 @@
 name: Build APK
 on:
-  push:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to publish (e.g. v1.0.1). Leave empty to only build.'
+        description: 'Release tag to publish (e.g. v1.0.2). Leave empty to only build.'
         required: false
 permissions:
   contents: write
@@ -38,5 +37,4 @@ jobs:
           set -euo pipefail
           V="${TAG#v}"
           cp android/app/build/outputs/apk/debug/app-debug.apk "yawmi-${V}.apk"
-          ls -l "yawmi-${V}.apk"
           gh release create "$TAG" "yawmi-${V}.apk" --title "يومي ٢٤ ساعة — نسخة ${V}" --notes "نسخة ${V} من تطبيق يومي ٢٤ ساعة."
