@@ -1,9 +1,10 @@
 name: Build APK
 on:
+  push:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to publish (e.g. v1.0.2). Leave empty to only build.'
+        description: 'Release tag to publish (e.g. v1.0.3). Leave empty to only build.'
         required: false
 permissions:
   contents: write
