@@ -40,6 +40,7 @@ input,select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px
 <button class="btn" id="arm">🔔 فعّل المنبه</button>
 <button class="btn" id="test">جرّب الصوت</button>
 </div>
+<div id="perm"></div>
 <div class="bar" id="sum"></div>
 <div id="list"></div>
 <div class="bar"><b>آخر ٧ أيام (نسبة الإنجاز)</b><div class="wk" id="week"></div></div>
@@ -119,142 +120,40 @@ render();upd();
 <script>
 (function(){
 const C=window.Capacitor;if(!C||!C.isNativePlatform||!C.isNativePlatform())return;
-
-/* المشروع من غير bundler، فـ Capacitor.Plugins.LocalNotifications مش موجود أصلًا في الصفحة.
-   بنستخدم حزمة JS لو اتحمّلت، وإلا بنكلّم البلجن على الجسر الأصلي مباشرة. */
-const P=(C.Plugins&&C.Plugins.LocalNotifications)||null;
-function ln(method,opts){
-  if(P&&typeof P[method]==='function')return Promise.resolve(P[method](opts||{}));
-  if(typeof C.nativePromise==='function')return C.nativePromise('LocalNotifications',method,opts||{});
-  return Promise.reject(new Error('جسر الإشعارات مش متاح'));
-}
-
-const CH='hourly_v2',TESTID=999001;
-let msg='⏳ جاري التجهيز...',tm=null,chReady=false,cdLeft=0,cdTimer=null;
-const st={display:'?',exact:'?'};
-
-function errText(e){return (e&&(e.message||e.errorMessage||e.error||e.code))||String(e)}
-function nextUp(){try{return nextRing(load(ds(0)),new Date().getHours()+1)||'مفيش'}catch(e){return 'مفيش'}}
-function arPerm(v){
-  if(v==='granted')return 'مفتوحة';
-  if(v==='denied')return 'مقفولة';
-  if(v==='prompt')return 'لسه مش متسألتش';
-  if(v==='n/a')return 'مش مطلوبة';
-  return 'مش معروفة';
-}
-function stateLine(){
-  const d=st.display==='granted'?'✅':st.display==='denied'?'❌':'⚠️';
-  const e=st.exact==='granted'?'✅':st.exact==='denied'?'❌':'⚠️';
-  return 'إشعارات: '+d+' '+arPerm(st.display)+' · منبهات دقيقة: '+e+' '+arPerm(st.exact);
-}
-function paint(){
-  try{
-    $('status').innerHTML=msg+'<br>'+stateLine()+'<br>الجاي النهاردة: <b>'+nextUp()+'</b>'+(cdLeft>0?'<br>🧪 المنبه الداخلي: فاضل <b>'+cdLeft+'</b> ثانية':'');
-  }catch(e){}
-}
-function say(m){msg=m;paint()}
-
-async function readState(){
-  try{const p=await ln('checkPermissions');st.display=(p&&p.display)||'unknown'}catch(e){st.display='unknown'}
-  try{const x=await ln('checkExactNotificationSetting');st.exact=(x&&(x.exact_alarm||x.exactAlarm))||'unknown'}catch(e){st.exact='unknown'}
-  return st;
-}
-async function ensureChannel(){
-  if(chReady)return;
-  await ln('createChannel',{id:CH,name:'منبه الساعة v2',description:'منبهات تطبيق يومي',importance:5,visibility:1,vibration:true,sound:'alarm'});
-  chReady=true;
-}
-async function ensurePerms(){
-  await readState();
-  if(st.display!=='granted'){
-    try{const r=await ln('requestPermissions');if(r&&r.display)st.display=r.display}catch(e){}
-    await readState();
-  }
-  return st.display==='granted';
-}
-async function openExactSettings(){
-  try{await ln('changeExactNotificationSetting')}catch(e){}
-}
-async function reschedule(){
-  const pend=await ln('getPending');
-  if(pend&&pend.notifications&&pend.notifications.length)await ln('cancel',{notifications:pend.notifications.map(n=>({id:n.id}))});
-  const now=Date.now(),list=[];
-  for(let i=0;i<localStorage.length;i++){
-    const k=localStorage.key(i);if(!k||k.indexOf('plan:')!==0)continue;
+const P=C.Plugins.HourlyAlarm||C.registerPlugin('HourlyAlarm');
+let msg='⏳ جاري التجهيز...',tm=null;
+const NAMES={notifications:'الإشعارات',fullScreen:'الظهور فوق شاشة القفل',exact:'المنبهات الدقيقة',battery:'تجاهل توفير البطارية'};
+function build(){
+  const list=[];
+  for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(!k||k.indexOf('plan:')!==0)continue;
     const d=k.slice(5),p=load(d),[y,m,dd]=d.split('-').map(Number);
-    for(let h=0;h<24;h++){
-      const t=ringText(p,h);if(!t)continue;
-      const at=new Date(y,m-1,dd,h,0,0);
-      if(at.getTime()<=now)continue;
-      list.push({id:Math.floor(at.getTime()/3600000),title:'⏰ '+pad(h)+':00',body:t,channelId:CH,sound:'alarm',schedule:{at:at,allowWhileIdle:true}});
-    }
-  }
-  list.sort((a,b)=>a.id-b.id);
-  if(list.length)await ln('schedule',{notifications:list.slice(0,200)});
-  return list.length;
+    for(let h=0;h<24;h++){const t=ringText(p,h);if(!t)continue;const at=new Date(y,m-1,dd,h,0,0).getTime();
+      if(at<=Date.now())continue;list.push({id:Math.floor(at/3600000),at:at,title:'⏰ '+pad(h)+':00',body:t})}}
+  list.sort((a,b)=>a.at-b.at);return list.slice(0,200);
 }
-async function run(ask){
+async function perms(){
+  const s=await P.status();const miss=Object.keys(NAMES).filter(k=>!s[k]);
+  $('perm').innerHTML=miss.map(k=>'<button class="btn" data-w="'+k+'" style="margin-bottom:6px">⚙️ فعّل: '+NAMES[k]+'</button>').join('');
+  $('perm').querySelectorAll('button').forEach(b=>b.onclick=()=>b.dataset.w==='notifications'?P.requestNotifications().then(()=>P.openSettings({what:'notifications'})):P.openSettings({what:b.dataset.w}));
+  return s;
+}
+async function run(){
   try{
-    await ensureChannel();
-    if(!(await ensurePerms())){
-      say('❌ صلاحية الإشعارات مقفولة — المنبهات مش هترن والتطبيق مقفول. فعّلها من: إعدادات الموبايل ← التطبيقات ← يومي ← الإشعارات');
-      return;
-    }
-    await readState();
-    if(st.exact==='denied'){
-      if(ask)await openExactSettings();
-      say('⚠️ «المنبهات والتذكيرات» مقفولة — المنبه بيتسجل بس ممكن يتأخر. '+(ask?'فتحتلك الإعدادات، فعّلها.':'دوس «فعّل المنبهات» وأنا هفتحلك الإعدادات.'));
-    }
-    const n=await reschedule();
-    if(st.exact!=='denied')say('✅ المنبهات متسجلة في النظام ('+n+' منبه جاي)');
-  }catch(e){say('❌ خطأ: '+errText(e))}
+    let s=await perms();
+    if(!s.notifications){await P.requestNotifications();s=await perms()}
+    const r=await P.schedule({alarms:build()});
+    msg='✅ '+r.count+' منبه متسجل في النظام';
+    if(!s.fullScreen||!s.battery||!s.exact||!s.notifications)msg+=' — ⚠️ في أذونات ناقصة تحت';
+  }catch(e){msg='❌ خطأ: '+(e&&e.message||e)}
 }
-
 const _save=save;
-save=function(d,p){_save(d,p);clearTimeout(tm);tm=setTimeout(()=>run(false),800)};
-upd=paint;
-$('arm').textContent='🔔 فعّل المنبهات';
-$('arm').onclick=()=>run(true);
-
-function inAppTest(){
-  try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state!=='running'&&actx.resume)actx.resume()}catch(e){}
-  clearInterval(cdTimer);cdLeft=60;
-  msg='🧪 الاختبار بدأ — المنبه الداخلي هيعد 60 ثانية.';
-  paint();
-  cdTimer=setInterval(()=>{
-    cdLeft--;
-    if(cdLeft>0){paint();return}
-    clearInterval(cdTimer);cdLeft=0;
-    say('🔔 المنبه الداخلي رنّ دلوقتي. لو سمعت الصوت يبقى التطبيق سليم — الباقي صلاحيات النظام.');
-    ring(new Date().getHours(),'✅ المنبه شغال تمام');
-  },1000);
-}
-
-$('test').textContent='🧪 اختبار بعد دقيقة';
-$('test').onclick=async()=>{
-  inAppTest();
-  try{
-    await ensureChannel();
-    if(!(await ensurePerms())){
-      say('🧪 المنبه الداخلي شغال. ❌ بس إشعارات النظام مقفولة، فمش هيرن والتطبيق مقفول — فعّلها من: إعدادات الموبايل ← التطبيقات ← يومي ← الإشعارات');
-      return;
-    }
-    await readState();
-    if(st.exact==='denied'){
-      say('🧪 المنبه الداخلي شغال. ⚠️ «المنبهات والتذكيرات» مقفولة — هفتحلك الإعدادات دلوقتي، فعّلها عشان الإشعار يرن في ميعاده.');
-      await openExactSettings();
-    }
-    await ln('schedule',{notifications:[{id:TESTID,title:'⏰ اختبار',body:'المنبه شغال تمام',channelId:CH,sound:'alarm',schedule:{at:new Date(Date.now()+60000),allowWhileIdle:true}}]});
-    let ok=false;
-    try{const pend=await ln('getPending');ok=!!(pend&&pend.notifications&&pend.notifications.some(n=>n.id===TESTID))}catch(e){}
-    say('🧪 اتسجل منبه نظام بعد دقيقة'+(ok?' (متأكد إنه في قائمة المنبهات)':'')+' + منبه داخلي. سيب التطبيق مفتوح أو اقفل الشاشة.');
-  }catch(e){
-    say('🧪 المنبه الداخلي شغال. ❌ منبه النظام فشل: '+errText(e));
-  }
-};
-
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')run(false)});
-run(false);
+save=function(d,p){_save(d,p);clearTimeout(tm);tm=setTimeout(run,800)};
+upd=function(){const nx=nextRing(load(ds(0)),new Date().getHours()+1);$('status').innerHTML=msg+'<br>الجاي النهاردة: <b>'+(nx||'مفيش')+'</b>'};
+$('arm').textContent='🔔 فعّل المنبهات';$('arm').onclick=run;
+$('test').textContent='🧪 اختبار بعد ٢٠ ثانية';
+$('test').onclick=async()=>{try{await P.test({seconds:20});msg='🧪 هيرن بعد ٢٠ ثانية — اقفل الشاشة وجرّب'}catch(e){msg='❌ '+(e&&e.message||e)}};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')run()});
+run();
 })();
 </script>
 </body>
