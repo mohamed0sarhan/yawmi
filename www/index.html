@@ -186,7 +186,7 @@ async function reschedule(){
       const t=ringText(p,h);if(!t)continue;
       const at=new Date(y,m-1,dd,h,0,0);
       if(at.getTime()<=now)continue;
-      list.push({id:Math.floor(at.getTime()/3600000),title:'⏰ '+pad(h)+':00',body:t,channelId:CH,schedule:{at:at,allowWhileIdle:true}});
+      list.push({id:Math.floor(at.getTime()/3600000),title:'⏰ '+pad(h)+':00',body:t,channelId:CH,sound:'alarm',schedule:{at:at,allowWhileIdle:true}});
     }
   }
   list.sort((a,b)=>a.id-b.id);
@@ -244,7 +244,7 @@ $('test').onclick=async()=>{
       say('🧪 المنبه الداخلي شغال. ⚠️ «المنبهات والتذكيرات» مقفولة — هفتحلك الإعدادات دلوقتي، فعّلها عشان الإشعار يرن في ميعاده.');
       await openExactSettings();
     }
-    await ln('schedule',{notifications:[{id:TESTID,title:'⏰ اختبار',body:'المنبه شغال تمام',channelId:CH,schedule:{at:new Date(Date.now()+60000),allowWhileIdle:true}}]});
+    await ln('schedule',{notifications:[{id:TESTID,title:'⏰ اختبار',body:'المنبه شغال تمام',channelId:CH,sound:'alarm',schedule:{at:new Date(Date.now()+60000),allowWhileIdle:true}}]});
     let ok=false;
     try{const pend=await ln('getPending');ok=!!(pend&&pend.notifications&&pend.notifications.some(n=>n.id===TESTID))}catch(e){}
     say('🧪 اتسجل منبه نظام بعد دقيقة'+(ok?' (متأكد إنه في قائمة المنبهات)':'')+' + منبه داخلي. سيب التطبيق مفتوح أو اقفل الشاشة.');
